@@ -3,6 +3,10 @@ package main
 import (
 	"flag"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
 )
 
 func TestParseFlagsWithGoFlagSetAppliesOverrides(t *testing.T) {
@@ -51,4 +55,24 @@ func TestParseFlagsWithGoFlagSetAppliesOverrides(t *testing.T) {
 	if !cfg.enableHTTP2 {
 		t.Fatal("enableHTTP2 = false, want true")
 	}
+}
+
+// Secrets must bypass the manager cache: the provider only holds `get` on Secrets, and a
+// cached read would start a cluster-wide list/watch informer that RBAC rejects.
+func TestNewManagerOptionsDisablesSecretCache(t *testing.T) {
+	t.Parallel()
+
+	options := newManagerOptions(managerConfig{}, runtime.NewScheme(), webhook.Options{})
+
+	if options.Client.Cache == nil {
+		t.Fatal("options.Client.Cache = nil, want cache options disabling Secrets")
+	}
+
+	for _, obj := range options.Client.Cache.DisableFor {
+		if _, ok := obj.(*corev1.Secret); ok {
+			return
+		}
+	}
+
+	t.Fatalf("options.Client.Cache.DisableFor = %v, want it to contain *corev1.Secret", options.Client.Cache.DisableFor)
 }
