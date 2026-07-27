@@ -23,6 +23,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
@@ -233,23 +234,29 @@ func setPoolReadyCondition(pool statusPool, resolveErr error) {
 		setConditionFalse(pool, reasonPrefixResolutionFailed, resolveErr.Error())
 		return
 	}
-	pool.PoolStatus().Conditions = []metav1.Condition{{
-		Type:               readyConditionType,
-		Status:             metav1.ConditionTrue,
-		Reason:             reasonPoolReady,
-		Message:            "pool is ready to serve claims",
-		ObservedGeneration: pool.GetGeneration(),
-	}}
+	setPoolCondition(pool, metav1.Condition{
+		Type:    readyConditionType,
+		Status:  metav1.ConditionTrue,
+		Reason:  reasonPoolReady,
+		Message: "pool is ready to serve claims",
+	})
 }
 
 func setConditionFalse(pool statusPool, reason, message string) {
-	pool.PoolStatus().Conditions = []metav1.Condition{{
-		Type:               readyConditionType,
-		Status:             metav1.ConditionFalse,
-		Reason:             reason,
-		Message:            message,
-		ObservedGeneration: pool.GetGeneration(),
-	}}
+	setPoolCondition(pool, metav1.Condition{
+		Type:    readyConditionType,
+		Status:  metav1.ConditionFalse,
+		Reason:  reason,
+		Message: message,
+	})
+}
+
+// setPoolCondition upserts condition on the pool status. It goes through
+// apimeta.SetStatusCondition so LastTransitionTime is always populated — the field is
+// required by the API server — and is only advanced when Status actually changes.
+func setPoolCondition(pool statusPool, condition metav1.Condition) {
+	condition.ObservedGeneration = pool.GetGeneration()
+	apimeta.SetStatusCondition(&pool.PoolStatus().Conditions, condition)
 }
 
 func ensureClusterNameLabel(pool client.Object, clusterName string) {

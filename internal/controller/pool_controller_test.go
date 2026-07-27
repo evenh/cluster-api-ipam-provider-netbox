@@ -443,3 +443,46 @@ func testReconcilePoolStatusRemovesFinalizer(ctx context.Context, t *testing.T, 
 		t.Fatalf("expected finalizer to be removed, got %#v", pool.Finalizers)
 	}
 }
+
+// LastTransitionTime is a required field on metav1.Condition, so a status patch that omits
+// it is rejected by the API server.
+func TestSetPoolConditionAlwaysSetsLastTransitionTime(t *testing.T) {
+	t.Parallel()
+
+	pool := &ipamv1alpha1.NetBoxIPPool{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
+
+	setPoolReadyCondition(pool, nil)
+
+	conditions := pool.Status.Conditions
+	if len(conditions) != 1 {
+		t.Fatalf("len(conditions) = %d, want 1", len(conditions))
+	}
+	ready := conditions[0]
+	if ready.LastTransitionTime.IsZero() {
+		t.Fatal("LastTransitionTime is zero, want it populated")
+	}
+	if ready.ObservedGeneration != 3 {
+		t.Fatalf("ObservedGeneration = %d, want 3", ready.ObservedGeneration)
+	}
+
+	firstTransition := ready.LastTransitionTime
+
+	// Re-setting the same status must not advance LastTransitionTime.
+	setPoolReadyCondition(pool, nil)
+	if got := pool.Status.Conditions[0].LastTransitionTime; !got.Equal(&firstTransition) {
+		t.Fatalf("LastTransitionTime = %v, want it unchanged at %v", got, firstTransition)
+	}
+
+	// Flipping to False keeps a single Ready condition, still timestamped.
+	setConditionFalse(pool, reasonPrefixResolutionFailed, "boom")
+	if len(pool.Status.Conditions) != 1 {
+		t.Fatalf("len(conditions) = %d, want 1", len(pool.Status.Conditions))
+	}
+	flipped := pool.Status.Conditions[0]
+	if flipped.Status != metav1.ConditionFalse || flipped.Reason != reasonPrefixResolutionFailed {
+		t.Fatalf("condition = %#v, want Ready=False/%s", flipped, reasonPrefixResolutionFailed)
+	}
+	if flipped.LastTransitionTime.IsZero() {
+		t.Fatal("LastTransitionTime is zero after flip, want it populated")
+	}
+}
